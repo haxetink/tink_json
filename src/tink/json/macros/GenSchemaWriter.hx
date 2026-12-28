@@ -35,18 +35,6 @@ class GenSchemaWriter extends GenBase {
       case v: macro SDescribed($v{v}, $schema);
     }
 
-  /** The documentation of the fields of an anonymous type, by Haxe name. **/
-  static function anonDocs(t:Null<Type>):Map<String, String> {
-    final ret = new Map();
-    if (t != null)
-      switch t.reduce() {
-        case TAnonymous(_.get().fields => fields):
-          for (f in fields) if (f.doc != null) ret[f.name] = f.doc;
-        default:
-      }
-    return ret;
-  }
-
   static function typeDoc(t:Null<Type>):Null<String>
     return switch t {
       case null: null;
@@ -150,10 +138,10 @@ class GenSchemaWriter extends GenBase {
   public function map(k, v)
     return macro SArray(STuple([$k, $v]));
 
-  function objectFields(fields:Array<FieldInfo>, ?docs:Map<String, String>):Expr {
+  function objectFields(fields:Array<FieldInfo>):Expr {
     final resolved = fields.map(f -> {
       var optional = f.optional || (direction == Read && f.meta.getValues(':default').length > 0),
-          expr = describe(docs == null ? null : docs[f.name], f.expr);
+          expr = describe(f.doc, f.expr);
       switch f.type.reduce() {
         // Option<T> fields are written as plain T and omitted when None
         case TEnum(_.get() => {name: 'Option', pack: ['haxe', 'ds']}, [t]):
@@ -176,7 +164,7 @@ class GenSchemaWriter extends GenBase {
   }
 
   public function anon(fields:Array<FieldInfo>, ct:ComplexType)
-    return macro SObject(${objectFields(fields, anonDocs(ct.toType().sure()))});
+    return macro SObject(${objectFields(fields)});
 
   public function array(e)
     return macro SArray($e);
@@ -192,11 +180,7 @@ class GenSchemaWriter extends GenBase {
       var nullable = isInlineNullable(c),
           cfields = c.fields,
           ctor = c.ctor,
-          name = ctor.name,
-          docs = if (c.inlined) switch ctor.type.reduce() {
-            case TFun([arg], _): anonDocs(arg.t);
-            default: null;
-          } else null;
+          name = ctor.name;
       types.push(
         if (ctor.type.reduce().match(TEnum(_,_)))
           switch Macro.extractObjectJsonTag(ctor.meta) {
@@ -218,7 +202,7 @@ class GenSchemaWriter extends GenBase {
         else
           switch ctor.meta.extract(':json') {
             case []:
-              var inner = macro SObject(${objectFields(cfields, docs)});
+              var inner = macro SObject(${objectFields(cfields)});
               if (nullable)
                 inner = macro SNullable($inner);
               macro SObject([{
@@ -228,7 +212,7 @@ class GenSchemaWriter extends GenBase {
               }]);
 
             case [{ params: [{ expr: EConst(CString(jsonKey)) }] }]:
-              var inner = macro SObject(${objectFields(cfields, docs)});
+              var inner = macro SObject(${objectFields(cfields)});
               if (nullable)
                 inner = macro SNullable($inner);
               macro SObject([{
@@ -259,13 +243,13 @@ class GenSchemaWriter extends GenBase {
                   final f = byName[fname];
                   tagFields.push(macro {
                     name: $v{fname},
-                    type: ${describe(docs == null ? null : docs[fname], f.expr)},
+                    type: ${describe(f.doc, f.expr)},
                     optional: false,
                   });
                   seen[fname] = true;
               }
               final rest = [for (f in cfields) if (!seen.exists(f.name)) f];
-              macro SObject((${macro $a{tagFields}}:Array<tink.json.schema.Schema.ObjectFieldSchema>).concat(${objectFields(rest, docs)}));
+              macro SObject((${macro $a{tagFields}}:Array<tink.json.schema.Schema.ObjectFieldSchema>).concat(${objectFields(rest)}));
 
             default:
               ctor.pos.error('invalid use of @:json');
@@ -296,17 +280,15 @@ class GenSchemaWriter extends GenBase {
           pos.error('[tink_json] ${t.getID()} is an interface and cannot be stringified. ');
 
         case TInst(_.get() => cl, params):
-          var a = new Array<FieldInfo>(),
-              docs = new Map<String, String>();
+          var a = new Array<FieldInfo>();
 
           for (f in cl.fields.get())
             if (Macro.shouldSerialize(f)) {
-              if (f.doc != null) docs[f.name] = f.doc;
               var ft = f.type.applyTypeParameters(cl.params, params);
-              a.push(new FieldInfo({ name: f.name, pos: f.pos, type: ft }, gen, false, f.meta.get(), FieldInfo.fieldAccess(f)));
+              a.push(new FieldInfo({ name: f.name, pos: f.pos, type: ft, doc: f.doc }, gen, false, f.meta.get(), FieldInfo.fieldAccess(f)));
             }
 
-          Some(macro SObject(${objectFields(a, docs)}));
+          Some(anon(a, t.toComplex()));
 
         default:
           super.rescue(t, pos, gen);
