@@ -20,7 +20,13 @@ using tink.MacroApi;
 class SchemaWriter {
 
   static public function build(?type, ?pos):Type
-    return BuildCache.getType('tink.json.schema.SchemaWriter', (ctx:BuildContext) -> {
+    return make('tink.json.schema.SchemaWriter', Write);
+
+  static public function buildParser(?type, ?pos):Type
+    return make('tink.json.schema.ParserSchemaWriter', Read);
+
+  static function make(name:String, direction:SchemaDirection):Type
+    return BuildCache.getType(name, (ctx:BuildContext) -> {
       final name = ctx.name;
 
       final cl = macro class $name {
@@ -28,7 +34,7 @@ class SchemaWriter {
         public function new() {}
       }
 
-      final ret = Crawler.crawl(ctx.type, ctx.pos, crawler -> (new GenSchemaWriter(crawler):Generator));
+      final ret = Crawler.crawl(ctx.type, ctx.pos, crawler -> (new GenSchemaWriter(crawler, direction):Generator));
 
       cl.fields = cl.fields.concat(ret.fields);
 

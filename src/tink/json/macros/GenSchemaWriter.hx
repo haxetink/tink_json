@@ -11,14 +11,39 @@ import tink.typecrawler.Generator;
 using haxe.macro.Tools;
 using tink.MacroApi;
 
+enum SchemaDirection {
+  /** What `tink.Json.stringify` produces. **/
+  Write;
+  /** What `tink.Json.parse` accepts: `@:jsonParse` rules apply and `@:default` fields are optional. **/
+  Read;
+}
+
 class GenSchemaWriter extends GenBase {
 
   var anonCounter = 0;
   var pending:Null<Type>; // the type most recently passed to drive(), i.e. the one being cached when wrap() runs
+  final direction:SchemaDirection;
 
-  public function new(crawler) {
-    super(':jsonStringify', crawler);
+  public function new(crawler, ?direction:SchemaDirection) {
+    this.direction = direction == null ? Write : direction;
+    super(this.direction == Read ? ':jsonParse' : ':jsonStringify', crawler);
   }
+
+  static function describe(doc:Null<String>, schema:Expr):Expr
+    return switch Macro.docText(doc) {
+      case null: schema;
+      case v: macro SDescribed($v{v}, $schema);
+    }
+
+  static function typeDoc(t:Null<Type>):Null<String>
+    return switch t {
+      case null: null;
+      case TType(_.get() => def, _) if (def.name != 'Null'): def.doc;
+      case TEnum(_.get() => e, _): e.doc;
+      case TInst(_.get() => c, _): c.doc;
+      case TAbstract(_.get() => a, _): a.doc;
+      default: null;
+    }
 
   function makeId(ct:ComplexType) {
     // named anon typedefs: prefer pending so the id is module-qualified
@@ -74,6 +99,7 @@ class GenSchemaWriter extends GenBase {
 
   public function wrap(placeholder:Expr, ct:ComplexType):Function {
     final id = makeId(ct);
+    placeholder = describe(typeDoc(pending), placeholder);
     // every crawled type is registered under its id, so the output can
     // reference it via $defs/$ref and recursive types terminate
     return (macro {
@@ -114,8 +140,8 @@ class GenSchemaWriter extends GenBase {
 
   function objectFields(fields:Array<FieldInfo>):Expr {
     final resolved = fields.map(f -> {
-      var optional = f.optional,
-          expr = f.expr;
+      var optional = f.optional || (direction == Read && f.meta.getValues(':default').length > 0),
+          expr = describe(f.doc, f.expr);
       switch f.type.reduce() {
         // Option<T> fields are written as plain T and omitted when None
         case TEnum(_.get() => {name: 'Option', pack: ['haxe', 'ds']}, [t]):
@@ -137,7 +163,7 @@ class GenSchemaWriter extends GenBase {
     })};
   }
 
-  public function anon(fields:Array<FieldInfo>, ct)
+  public function anon(fields:Array<FieldInfo>, ct:ComplexType)
     return macro SObject(${objectFields(fields)});
 
   public function array(e)
@@ -217,7 +243,7 @@ class GenSchemaWriter extends GenBase {
                   final f = byName[fname];
                   tagFields.push(macro {
                     name: $v{fname},
-                    type: ${f.expr},
+                    type: ${describe(f.doc, f.expr)},
                     optional: false,
                   });
                   seen[fname] = true;
@@ -231,6 +257,7 @@ class GenSchemaWriter extends GenBase {
       );
     }
 
+    types = [for (i in 0...types.length) describe(constructors[i].ctor.doc, types[i])];
     return macro SOneOf(${macro $a{types}});
   }
 
@@ -258,7 +285,7 @@ class GenSchemaWriter extends GenBase {
           for (f in cl.fields.get())
             if (Macro.shouldSerialize(f)) {
               var ft = f.type.applyTypeParameters(cl.params, params);
-              a.push(new FieldInfo({ name: f.name, pos: f.pos, type: ft }, gen, false, f.meta.get(), FieldInfo.fieldAccess(f)));
+              a.push(new FieldInfo({ name: f.name, pos: f.pos, type: ft, doc: f.doc }, gen, false, f.meta.get(), FieldInfo.fieldAccess(f)));
             }
 
           Some(anon(a, t.toComplex()));
@@ -293,6 +320,14 @@ class GenSchemaWriter extends GenBase {
 
   override function processCustom(c:CustomRule, original:Type, gen:Type->Expr):Expr {
     var original = original.toComplex();
+    // the representation is what the custom rule consumes when reading, and what it produces when writing
+    if (direction == Read)
+      return gen(switch c {
+        case WithClass(path, pos):
+          (macro @:pos(pos) { var f = null; (new $path(null).parse(f()) : $original); f(); }).typeof().sure();
+        case WithFunction(e):
+          (macro @:pos(e.pos) { var f = null; ($e(f()) : $original); f(); }).typeof().sure();
+      });
     return switch c {
       case WithClass(path, pos):
         var rep = (macro @:pos(pos) { var f = null; new $path(null).prepare((f():$original)); }).typeof().sure();

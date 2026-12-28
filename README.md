@@ -324,6 +324,22 @@ Object and enum types are emitted under `$defs` and referenced via `$ref`, which
 
 Note that types with custom parsers/serializers are described by their *representation* type, i.e. the schema reflects what actually ends up in the JSON.
 
+Documentation comments on fields, enum constructors and named types become `description`s:
+
+```haxe
+/** A point on a map. **/
+typedef Point = {
+  /** Degrees north. **/
+  final lat:Float;
+  /** Degrees east. **/
+  final lon:Float;
+}
+// "Point": {"description": "A point on a map.", "type": "object", ...,
+//   "properties": {"lat": {"description": "Degrees north.", "type": "number"}, ...}}
+```
+
+`tink.Json.schema` describes what `tink.Json.stringify` produces. `tink.Json.parserSchema` describes what `tink.Json.parse` accepts instead. The two differ where a type's `@:jsonParse` rule consumes something other than what its `@:jsonStringify` rule produces, and for fields with `@:default`, which are optional when parsing.
+
 ## Performance
 
 Here are the benchmark results of the current state of this library:

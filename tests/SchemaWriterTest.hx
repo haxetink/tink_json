@@ -60,6 +60,9 @@ class SchemaWriterTest {
 	@:variant(SDynamicAccess(SPrimitive(PString(null))), '{"type":"object","additionalProperties":{"type":"string"}}')
 	@:variant(SEnum([0, 1, 2]), '{"enum":[0,1,2]}')
 	@:variant(SEnum(['a', 'b']), '{"enum":["a","b"]}')
+	@:variant(SDescribed('A name.', SPrimitive(PString(null))), '{"description":"A name.","type":"string"}')
+	@:variant(SDescribed('Anything.', SAny), '{"description":"Anything."}')
+	@:variant(SDescribed('A ref.', SRef('Foo')), '{"description":"A ref.","$$ref":"#/$$defs/Foo"}')
 	public function writeType(schema:SchemaType, output:String) {
 		asserts.assert(JsonSchema.writeType(schema) == output);
 		return asserts.done();
@@ -138,6 +141,26 @@ class SchemaWriterTest {
 		asserts.assert(output.indexOf('"method"') > 0);
 		asserts.assert(output.indexOf('"id"') > 0);
 		asserts.assert(output.indexOf('"params"') > 0);
+		return asserts.done();
+	}
+
+	public function writeDocs() {
+		final output = JsonSchema.write(tink.Json.schema(Documented));
+		final def = '{"description":"A documented type.","type":"object","additionalProperties":false,"required":["name","shape"],"properties":{"name":{"description":"The name,\\nover two lines.","type":"string"},"shape":{"description":"Its shape.","$$ref":"#/$$defs/SchemaWriterTest.DocumentedShape"},"size":{"type":["integer","null"]}}}';
+		asserts.assert(output.indexOf('"SchemaWriterTest.Documented":$def') > 0);
+		asserts.assert(output.indexOf('{"description":"A point.","type":"string","const":"Dot"}') > 0);
+		asserts.assert(output.indexOf('"radius":{"description":"In meters.","type":"number"}') > 0);
+		asserts.assert(output.indexOf('"w":{"description":"The width.","type":"number"}') > 0);
+		return asserts.done();
+	}
+
+	public function parserSchema() {
+		final write = JsonSchema.write(tink.Json.schema(WithDefaults)),
+		      read = JsonSchema.write(tink.Json.parserSchema(WithDefaults));
+		asserts.assert(write.indexOf('"required":["count","stamp"]') > 0);
+		asserts.assert(write.indexOf('"stamp":{"type":["string","null"]}') > 0);
+		asserts.assert(read.indexOf('"required":["stamp"]') > 0);
+		asserts.assert(read.indexOf('"stamp":{"type":"number"}') > 0);
 		return asserts.done();
 	}
 	
@@ -298,6 +321,46 @@ enum abstract Weekday(Int) {
 	final Fri;
 	final Sat;
 	final Sun;
+}
+
+/**
+	A documented type.
+**/
+typedef Documented = {
+	/**
+		The name,
+		over two lines.
+	**/
+	final name:String;
+	/** Its shape. **/
+	final shape:DocumentedShape;
+	@:optional final size:Int;
+}
+
+enum DocumentedShape {
+	/** A point. **/
+	Dot;
+	Circle(circle:{
+		/** In meters. **/
+		final radius:Float;
+	});
+	@:json({ type: 'rect' }) Rect(rect:{
+		/** The width. **/
+		final w:Float;
+	});
+}
+
+/** Written as a string, parsed from a number. **/
+@:jsonStringify(s -> Std.string(@:privateAccess s.value))
+@:jsonParse((f:Float) -> new SchemaWriterTest.Stamp(f))
+class Stamp {
+	final value:Float;
+	public function new(value) this.value = value;
+}
+
+typedef WithDefaults = {
+	@:default(1) final count:Int;
+	final stamp:Stamp;
 }
 
 typedef Tree = {
