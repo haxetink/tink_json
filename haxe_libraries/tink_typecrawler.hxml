@@ -1,4 +1,4 @@
-# @install: lix --silent download "gh://github.com/haxetink/tink_typecrawler#41d02a3423ba91b0b88cd7473ffc4036e590fd77" into tink_typecrawler/0.7.0/github/41d02a3423ba91b0b88cd7473ffc4036e590fd77
+# @install: lix --silent download "gh://github.com/haxetink/tink_typecrawler#8a991a8e5234f47f920921b27ca74b9aea6d83d8" into tink_typecrawler/0.8.0/github/8a991a8e5234f47f920921b27ca74b9aea6d83d8
 -lib tink_macro
--cp ${HAXE_LIBCACHE}/tink_typecrawler/0.7.0/github/41d02a3423ba91b0b88cd7473ffc4036e590fd77/src
--D tink_typecrawler=0.7.0
+-cp ${HAXE_LIBCACHE}/tink_typecrawler/0.8.0/github/8a991a8e5234f47f920921b27ca74b9aea6d83d8/src
+-D tink_typecrawler=0.8.0
