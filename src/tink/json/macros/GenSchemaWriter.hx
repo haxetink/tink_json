@@ -11,14 +11,51 @@ import tink.typecrawler.Generator;
 using haxe.macro.Tools;
 using tink.MacroApi;
 
+enum SchemaDirection {
+  /** What `tink.Json.stringify` produces. **/
+  Write;
+  /** What `tink.Json.parse` accepts: `@:jsonParse` rules apply and `@:default` fields are optional. **/
+  Read;
+}
+
 class GenSchemaWriter extends GenBase {
 
   var anonCounter = 0;
   var pending:Null<Type>; // the type most recently passed to drive(), i.e. the one being cached when wrap() runs
+  final direction:SchemaDirection;
 
-  public function new(crawler) {
-    super(':jsonStringify', crawler);
+  public function new(crawler, ?direction:SchemaDirection) {
+    this.direction = direction == null ? Write : direction;
+    super(this.direction == Read ? ':jsonParse' : ':jsonStringify', crawler);
   }
+
+  static function describe(doc:Null<String>, schema:Expr):Expr
+    return switch Macro.docText(doc) {
+      case null: schema;
+      case v: macro SDescribed($v{v}, $schema);
+    }
+
+  /** The documentation of the fields of an anonymous type, by Haxe name. **/
+  static function anonDocs(t:Null<Type>):Map<String, String> {
+    final ret = new Map();
+    if (t != null)
+      switch t.reduce() {
+        case TAnonymous(_.get().fields => fields):
+          for (f in fields) if (f.doc != null) ret[f.name] = f.doc;
+        default:
+      }
+    return ret;
+  }
+
+  static function typeDoc(t:Null<Type>):Null<String>
+    return switch t {
+      case null: null;
+      case TType(_.get() => def, _) if (def.name != 'Null'): def.doc;
+      case TEnum(_.get() => e, _): e.doc;
+      case TInst(_.get() => c, _): c.doc;
+      case TAbstract(_.get() => a, _): a.doc;
+      default: null;
+    }
 
   function makeId(ct:ComplexType) {
     // named anon typedefs: prefer pending so the id is module-qualified
@@ -74,6 +111,7 @@ class GenSchemaWriter extends GenBase {
 
   public function wrap(placeholder:Expr, ct:ComplexType):Function {
     final id = makeId(ct);
+    placeholder = describe(typeDoc(pending), placeholder);
     // every crawled type is registered under its id, so the output can
     // reference it via $defs/$ref and recursive types terminate
     return (macro {
@@ -112,10 +150,10 @@ class GenSchemaWriter extends GenBase {
   public function map(k, v)
     return macro SArray(STuple([$k, $v]));
 
-  function objectFields(fields:Array<FieldInfo>):Expr {
+  function objectFields(fields:Array<FieldInfo>, ?docs:Map<String, String>):Expr {
     final resolved = fields.map(f -> {
-      var optional = f.optional,
-          expr = f.expr;
+      var optional = f.optional || (direction == Read && f.meta.getValues(':default').length > 0),
+          expr = describe(docs == null ? null : docs[f.name], f.expr);
       switch f.type.reduce() {
         // Option<T> fields are written as plain T and omitted when None
         case TEnum(_.get() => {name: 'Option', pack: ['haxe', 'ds']}, [t]):
@@ -137,8 +175,8 @@ class GenSchemaWriter extends GenBase {
     })};
   }
 
-  public function anon(fields:Array<FieldInfo>, ct)
-    return macro SObject(${objectFields(fields)});
+  public function anon(fields:Array<FieldInfo>, ct:ComplexType)
+    return macro SObject(${objectFields(fields, anonDocs(ct.toType().sure()))});
 
   public function array(e)
     return macro SArray($e);
@@ -154,7 +192,11 @@ class GenSchemaWriter extends GenBase {
       var nullable = isInlineNullable(c),
           cfields = c.fields,
           ctor = c.ctor,
-          name = ctor.name;
+          name = ctor.name,
+          docs = if (c.inlined) switch ctor.type.reduce() {
+            case TFun([arg], _): anonDocs(arg.t);
+            default: null;
+          } else null;
       types.push(
         if (ctor.type.reduce().match(TEnum(_,_)))
           switch Macro.extractObjectJsonTag(ctor.meta) {
@@ -176,7 +218,7 @@ class GenSchemaWriter extends GenBase {
         else
           switch ctor.meta.extract(':json') {
             case []:
-              var inner = macro SObject(${objectFields(cfields)});
+              var inner = macro SObject(${objectFields(cfields, docs)});
               if (nullable)
                 inner = macro SNullable($inner);
               macro SObject([{
@@ -186,7 +228,7 @@ class GenSchemaWriter extends GenBase {
               }]);
 
             case [{ params: [{ expr: EConst(CString(jsonKey)) }] }]:
-              var inner = macro SObject(${objectFields(cfields)});
+              var inner = macro SObject(${objectFields(cfields, docs)});
               if (nullable)
                 inner = macro SNullable($inner);
               macro SObject([{
@@ -217,13 +259,13 @@ class GenSchemaWriter extends GenBase {
                   final f = byName[fname];
                   tagFields.push(macro {
                     name: $v{fname},
-                    type: ${f.expr},
+                    type: ${describe(docs == null ? null : docs[fname], f.expr)},
                     optional: false,
                   });
                   seen[fname] = true;
               }
               final rest = [for (f in cfields) if (!seen.exists(f.name)) f];
-              macro SObject((${macro $a{tagFields}}:Array<tink.json.schema.Schema.ObjectFieldSchema>).concat(${objectFields(rest)}));
+              macro SObject((${macro $a{tagFields}}:Array<tink.json.schema.Schema.ObjectFieldSchema>).concat(${objectFields(rest, docs)}));
 
             default:
               ctor.pos.error('invalid use of @:json');
@@ -231,6 +273,7 @@ class GenSchemaWriter extends GenBase {
       );
     }
 
+    types = [for (i in 0...types.length) describe(constructors[i].ctor.doc, types[i])];
     return macro SOneOf(${macro $a{types}});
   }
 
@@ -253,15 +296,17 @@ class GenSchemaWriter extends GenBase {
           pos.error('[tink_json] ${t.getID()} is an interface and cannot be stringified. ');
 
         case TInst(_.get() => cl, params):
-          var a = new Array<FieldInfo>();
+          var a = new Array<FieldInfo>(),
+              docs = new Map<String, String>();
 
           for (f in cl.fields.get())
             if (Macro.shouldSerialize(f)) {
+              if (f.doc != null) docs[f.name] = f.doc;
               var ft = f.type.applyTypeParameters(cl.params, params);
               a.push(new FieldInfo({ name: f.name, pos: f.pos, type: ft }, gen, false, f.meta.get(), FieldInfo.fieldAccess(f)));
             }
 
-          Some(anon(a, t.toComplex()));
+          Some(macro SObject(${objectFields(a, docs)}));
 
         default:
           super.rescue(t, pos, gen);
@@ -293,6 +338,14 @@ class GenSchemaWriter extends GenBase {
 
   override function processCustom(c:CustomRule, original:Type, gen:Type->Expr):Expr {
     var original = original.toComplex();
+    // the representation is what the custom rule consumes when reading, and what it produces when writing
+    if (direction == Read)
+      return gen(switch c {
+        case WithClass(path, pos):
+          (macro @:pos(pos) { var f = null; (new $path(null).parse(f()) : $original); f(); }).typeof().sure();
+        case WithFunction(e):
+          (macro @:pos(e.pos) { var f = null; ($e(f()) : $original); f(); }).typeof().sure();
+      });
     return switch c {
       case WithClass(path, pos):
         var rep = (macro @:pos(pos) { var f = null; new $path(null).prepare((f():$original)); }).typeof().sure();

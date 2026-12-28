@@ -70,6 +70,7 @@ class JsonSchema {
 			case SEnum(entries): writeEnum(entries, nullable);
 			case SOneOf(s): writeOneOf(s, nullable);
 			case SRef(id): writeRef(id, nullable);
+			case SDescribed(description, type): writeDescribed(description, writeNullable(type, nullable));
 		}
 	}
 	
@@ -134,6 +135,11 @@ class JsonSchema {
 		var entries = options.map(writeType).join(',');
 		if(nullable) entries += ',{"type":"null"}';
 		return '{"oneOf":[$entries]}';
+	}
+	
+	static function writeDescribed(description:String, inner:String) {
+		final field = '"description":${stringify(description)}';
+		return inner == '{}' ? '{$field}' : '{$field,${inner.substr(1)}';
 	}
 	
 	static function writeRef(id:String, nullable:Bool) {

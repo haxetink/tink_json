@@ -47,6 +47,22 @@ class Macro {
     #end
   }
 
+  /**
+    Documentation as plain text: comment decoration (leading `*`) and
+    indentation removed, blank lines at the ends dropped. Null if empty.
+  **/
+  static public function docText(doc:Null<String>):Null<String> {
+    if (doc == null) return null;
+    final lines = [for (l in doc.split('\n')) {
+      l = StringTools.trim(l);
+      while (StringTools.startsWith(l, '*')) l = StringTools.trim(l.substr(1));
+      l;
+    }];
+    while (lines.length > 0 && lines[0] == '') lines.shift();
+    while (lines.length > 0 && lines[lines.length - 1] == '') lines.pop();
+    return if (lines.length == 0) null else lines.join('\n');
+  }
+
   static public function nativeName(f:FieldInfo)
     return
       switch f.meta.filter(function (m) return m.name == ':json') {

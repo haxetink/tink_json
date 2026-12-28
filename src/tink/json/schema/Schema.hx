@@ -17,6 +17,8 @@ enum SchemaType {
 	SEnum(entries:Array<Primitive>);
 	SOneOf(options:Array<SchemaType>);
 	SRef(id:String);
+	/** `type` with a `description`, taken from the documentation of a field, constructor or type. **/
+	SDescribed(description:String, type:SchemaType);
 }
 
 enum PrimitiveType {
